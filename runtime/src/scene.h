@@ -101,8 +101,8 @@ struct Camera {
 
 struct Script {
     std::string cls;
-    json props;
-    json state;                          // runtime scratch for systems
+    json props = json::object();
+    json state = json::object();         // runtime scratch for systems
     bool started = false;
 };
 

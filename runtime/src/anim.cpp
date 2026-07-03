@@ -86,10 +86,9 @@ void applyClip(Scene& s, int rootEntity, const AnimClip& clip, float time,
 
 // caches per script instance, keyed by script index (scene reload clears
 // scripts, so stale entries are harmless but wasteful; fine for our scale)
-static std::map<const Script*, std::vector<int>> gTargetCache;
+static std::map<std::pair<const Script*, const AnimClip*>, std::vector<int>> gTargetCache;
 
 static const AnimClip* clipForScript(GameContext& ctx, Script& sc, int entityIdx){
-    // 1) explicit clip indices from the builder (Animator / TinyAnimation)
     auto tryIdx = [&](const json& v)->const AnimClip*{
         if (v.is_number_integer()){
             int i = v.get<int>();
@@ -99,22 +98,40 @@ static const AnimClip* clipForScript(GameContext& ctx, Script& sc, int entityIdx
             int i = v["anim"].get<int>();
             if (i >= 0 && i < (int)ctx.app->clips.size()) return &ctx.app->clips[i];
         }
+        if (v.is_object() && v.value("asset", "") == std::string("modelClip")){
+            int mi = v.value("model", -1);
+            std::string name = v.value("name", "");
+            if (mi >= 0 && mi < (int)ctx.app->models.size())
+                for (auto& c : ctx.app->models[mi].clips)
+                    if (c.name == name || c.name.find(name) != std::string::npos) return &c;
+        }
         return nullptr;
     };
-    if (sc.props.contains("clips"))
-        for (auto& v : sc.props["clips"]){ if (auto* c = tryIdx(v)) return c; }
-    if (sc.props.contains("animationClips"))
-        for (auto& v : sc.props["animationClips"]){ if (auto* c = tryIdx(v)) return c; }
-    // 2) model-embedded clips: find the model this entity descends from
+    std::vector<const AnimClip*> clips;
+    auto collect = [&](const char* key){
+        if (!sc.props.contains(key)) return;
+        for (auto& v : sc.props[key]) if (auto* c = tryIdx(v)) clips.push_back(c);
+    };
+    collect("clips");
+    collect("animationClips");
+    if (clips.empty()) return nullptr;
+    int sel = sc.state.value("clipSel", 0);
+    if (sel < 0 || sel >= (int)clips.size()) sel = 0;
     (void)entityIdx;
-    return nullptr;
+    return clips[sel];
 }
 
 void registerAnimationSystems(){
     auto animFn = [](GameContext& ctx, int ei, Script& sc){
+        // TinyAnimation takes precedence over a coexisting Animator
+        if (sc.cls == "Animator"){
+            for (int si : ctx.scene->entities[ei].scripts)
+                if (ctx.scene->scripts[si].cls == "TinyAnimationAuthoring") return;
+        }
         const AnimClip* clip = clipForScript(ctx, sc, ei);
         if (!clip) return;
-        applyClip(*ctx.scene, ei, *clip, (float)ctx.time, &gTargetCache[&sc]);
+        double t0 = sc.state.value("clipT0", 0.0);
+        applyClip(*ctx.scene, ei, *clip, (float)(ctx.time - t0), &gTargetCache[{&sc, clip}]);
     };
     Registry::I().script("Animator", animFn);
     Registry::I().script("TinyAnimationAuthoring", animFn);

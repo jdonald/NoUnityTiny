@@ -42,6 +42,8 @@ KNOWN_SCRIPT_GUIDS = {
     'f4688fdb7df04437aeb418b961361dc5': 'TextMeshProUGUI',
     '9541d86e2fd84c1d9990edf0852d74ab': 'TextMeshPro',
     '275b171dc5ec4993882348bdf72a6a27': 'TinyAnimationAuthoring',
+    'b275e5f92732148048d7b77e264ac30e': 'PhysicsShapeAuthoring',
+    'ccea9ea98e38942e0b0938c27ed1903e': 'PhysicsBodyAuthoring',
 }
 
 TRANSFORM_CLASSES = (4, 224)  # Transform, RectTransform
@@ -366,6 +368,8 @@ class Builder:
                     mguid = ext_mats.get(mat_name)
                     if not mguid and mat_name:
                         mguid = self.db.find_by_name(mat_name, {'.mat'})
+                    if not mguid and mat_name and mat_name.startswith('M_'):
+                        mguid = self.db.find_by_name(mat_name[2:], {'.mat'})
                     if mguid:
                         submesh_mats.append({'fileID': 2100000, 'guid': mguid, 'type': 2})
                     else:
@@ -460,32 +464,14 @@ class Builder:
             return
         pdocs = copy.deepcopy(pdocs)
 
-        # apply modifications to raw prefab docs
-        by_fid = {d.file_id: d for d in pdocs}
-        for m in mod.get('m_Modifications', []) or []:
-            tgt_fid, tgt_guid = uyaml.get_ref(m.get('target', {}))
-            if tgt_guid != src_guid:
-                # modification for a nested prefab's object; try local docs anyway
-                pass
-            doc = by_fid.get(tgt_fid)
-            if doc is None:
-                continue
-            path = m.get('propertyPath', '')
-            obj_ref = m.get('objectReference')
-            if uyaml.is_null_ref(obj_ref):
-                obj_ref = None
-            apply_property(doc.body, path, m.get('value'), obj_ref)
-
-        # remap prefab-local ids into the merged space
+        # remap ALL prefab-local ids (incl. stripped and nested instances)
         remap = {0: 0}
         for d in pdocs:
-            if d.class_id == 1001 or d.stripped:
-                continue
             remap[d.file_id] = space.alloc()
 
         def remap_refs(v):
             if isinstance(v, dict):
-                if 'fileID' in v and len(v) <= 3 and 'guid' not in v:
+                if 'fileID' in v and len(v) <= 3 and 'guid' not in v and 'nut_fbxmat' not in v:
                     fid = v.get('fileID')
                     if isinstance(fid, int) and fid in remap:
                         return {'fileID': remap[fid]}
@@ -496,12 +482,18 @@ class Builder:
             return v
 
         root_tr_new = None
+        nested_instances = []
+        stripped_docs = []
         for d in pdocs:
-            if d.class_id == 1001 or d.stripped:
-                continue
             body = remap_refs(d.body)
-            nd = uyaml.UDoc(d.class_id, remap[d.file_id], False, d.type_name, body)
-            # find prefab root transform (m_Father == 0)
+            nd = uyaml.UDoc(d.class_id, remap[d.file_id], d.stripped, d.type_name, body)
+            if d.class_id == 1001:
+                nested_instances.append(nd)
+                continue
+            if d.stripped:
+                stripped_docs.append(nd)
+                alias[(inst_id, d.file_id)] = nd.file_id
+                continue
             if d.class_id in TRANSFORM_CLASSES:
                 f, _ = uyaml.get_ref(body.get('m_Father', {}))
                 if f == 0:
@@ -510,11 +502,52 @@ class Builder:
             alias[(inst_id, d.file_id)] = nd.file_id
 
         # nested prefab instances inside the prefab
-        for d in pdocs:
-            if d.class_id == 1001:
-                nested = copy.deepcopy(d)
-                nested.body = remap_refs(nested.body)
-                self._expand_instance(space, alias, pdocs, nested)
+        for nd in nested_instances:
+            self._expand_instance(space, alias, pdocs, nd)
+
+        # stripped docs: alias to the object inside the nested instance
+        for nd in stripped_docs:
+            sfid, _ = uyaml.get_ref(nd.body.get('m_CorrespondingSourceObject', {}))
+            nifid, _ = uyaml.get_ref(nd.body.get('m_PrefabInstance', {}))
+            got = alias.get((nifid, sfid))
+            if got is None:
+                key = 'rootTR' if nd.class_id in TRANSFORM_CLASSES else 'rootGO'
+                got = alias.get((nifid, key))
+            if got is None:
+                warn('unresolved stripped doc in prefab', nd)
+                continue
+            alias[nd.file_id] = got
+            # nested-instance roots may need the prefab root marker too
+            if root_tr_new is None and nd.class_id in TRANSFORM_CLASSES:
+                tgt = space.docs.get(got)
+                if tgt is not None:
+                    f, _ = uyaml.get_ref(tgt.body.get('m_Father', {}))
+                    if f == 0:
+                        root_tr_new = tgt
+
+        def resolve(fid):
+            seen = set()
+            while fid in alias and fid not in seen and not isinstance(fid, tuple):
+                seen.add(fid)
+                fid = alias[fid]
+            return fid
+
+        # apply modifications after aliases exist
+        for m in mod.get('m_Modifications', []) or []:
+            tgt_fid, tgt_guid = uyaml.get_ref(m.get('target', {}))
+            local = remap.get(tgt_fid)
+            if local is None:
+                continue
+            doc = space.docs.get(resolve(local))
+            if doc is None:
+                continue
+            path = m.get('propertyPath', '')
+            obj_ref = m.get('objectReference')
+            if uyaml.is_null_ref(obj_ref):
+                obj_ref = None
+            else:
+                obj_ref = remap_refs(obj_ref)
+            apply_property(doc.body, path, m.get('value'), obj_ref)
 
         # hook root under m_TransformParent
         parent_fid, _ = uyaml.get_ref(mod.get('m_TransformParent', {}))
@@ -895,6 +928,16 @@ class Builder:
                 if guid:
                     ext = self.db.ext(guid)
                     if ext in guiddb.MODEL_EXTS:
+                        # animation clip inside a model?
+                        meta = self.db.meta(guid) or {}
+                        mi_ = meta.get('ModelImporter') or {}
+                        for ent in mi_.get('internalIDToNameTable') or []:
+                            first = ent.get('first') or {}
+                            for cid_, f_ in first.items():
+                                if int(cid_) == 74 and f_ == fid:
+                                    midx = self.model_for(guid)
+                                    return {'asset': 'modelClip', 'model': midx,
+                                            'name': ent.get('second')}
                         return {'asset': 'model', 'guid': guid, 'fileID': fid}
                     if ext in guiddb.TEXTURE_EXTS:
                         ti = self.texture_for(guid)
