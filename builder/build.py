@@ -816,6 +816,17 @@ class Builder:
                 props[k] = self._resolve_prop(v, resolve_local, ent_index_by_go,
                                               go_of_transform, docs_by_id)
             e.setdefault('scripts', []).append({'cls': cls, 'props': props})
+        elif cid == 111:  # legacy Animation component
+            aguid = uyaml.get_ref(b.get('m_Animation', {}))[1]
+            clips = []
+            if aguid:
+                ai = self.anim_for(aguid)
+                if ai >= 0:
+                    clips.append(ai)
+            e.setdefault('scripts', []).append({'cls': 'Animator', 'props': {
+                'clips': clips, 'enabled': bool(b.get('m_Enabled', 1)),
+                'play': bool(b.get('m_PlayAutomatically', 1)),
+            }})
         elif cid == 95:  # Animator
             cguid = uyaml.get_ref(b.get('m_Controller', {}))[1]
             clips = self.anims_for_controller(cguid) if cguid else []
