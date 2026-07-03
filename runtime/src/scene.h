@@ -117,6 +117,24 @@ struct Entity {
     int layer = 0;
 };
 
+struct ParticleComp {
+    float duration = 5;
+    bool looping = true, prewarm = false;
+    int maxParticles = 100;
+    float lifetime[2] = {5,5}, speed[2] = {1,1}, size[2] = {1,1};
+    float rate = 0, coneAngle = 25, radius = 0.1f;
+    int renderMode = 0;              // 0 billboard, 4 mesh
+    int model = -1;
+    std::vector<int> meshes, materials;
+    // sim state
+    struct P { vec3 pos, vel; float age, life, size; };
+    std::vector<P> alive;
+    float emitAcc = 0;
+    bool started = false;
+
+    ParticleComp() {}
+};
+
 struct TextComp {
     std::string content;
     int font = 0;
@@ -148,6 +166,7 @@ struct Scene {
     std::vector<Camera> cameras;
     std::vector<Script> scripts;
     std::vector<TextComp> texts;
+    std::vector<ParticleComp> particleSystems;
     json raw;                            // original scene json (for game code)
 
     int findByName(const std::string& n) const {

@@ -511,6 +511,8 @@ struct DrawItem {
     SubMesh* mesh;
     float depth;
     bool transparent;
+    bool hasXform = false;
+    mat4 xform;
 };
 
 static void gatherItems(RenderEngine& R, Scene& s, const vec3& camPos, const vec3& camFwd,
@@ -539,6 +541,42 @@ static void gatherItems(RenderEngine& R, Scene& s, const vec3& camPos, const vec
             bool tr = m && (m->surface == 1 || m->queue >= 2900);
             it.transparent = tr;
             (tr ? transp : opaque).push_back(it);
+        }
+    }
+    // particles (mesh mode): one item per particle in emitter-local space
+    for (size_t i = 0; i < s.entities.size(); i++){
+        Entity& e = s.entities[i];
+        if (e.particles < 0 || !s.activeInHierarchy((int)i)) continue;
+        ParticleComp& pc = s.particleSystems[e.particles];
+        std::vector<SubMesh*> meshes;
+        if (pc.model >= 0){
+            Model& mo = R.app->models[pc.model];
+            for (int mi : pc.meshes) if (mi >= 0 && mi < (int)mo.meshes.size()) meshes.push_back(&mo.meshes[mi]);
+        } else {
+            SubMesh* b = R.builtinMesh("Quad");
+            if (b) meshes.push_back(b);
+        }
+        if (meshes.empty()) continue;
+        for (auto& p : pc.alive){
+            // orient along velocity
+            vec3 d = normalize(p.vel);
+            vec3 axis = cross({0,0,1}, d);
+            float sl = length(axis), cl = dot({0,0,1}, d);
+            quat rq = sl > 1e-5f ? qaxis(axis*(1.f/sl), std::atan2(sl,cl)) : quat{0,0,0,1};
+            mat4 local = mtrs(p.pos, rq, {p.size,p.size,p.size});
+            mat4 world = mmul(e.world, local);
+            vec3 wp{world.m[12], world.m[13], world.m[14]};
+            float depth = dot(wp - camPos, camFwd);
+            for (size_t k = 0; k < meshes.size(); k++){
+                int mat = -1;
+                if (!pc.materials.empty()) mat = pc.materials[std::min(k, pc.materials.size()-1)];
+                DrawItem it{(int)i, (int)k, mat, meshes[k], depth, false};
+                it.hasXform = true;
+                it.xform = world;
+                const Material* m = (mat >= 0 && mat < (int)s.materials.size()) ? &s.materials[mat] : nullptr;
+                it.transparent = m && (m->surface == 1 || m->queue >= 2900);
+                (it.transparent ? transp : opaque).push_back(it);
+            }
         }
     }
     std::sort(opaque.begin(), opaque.end(), [](const DrawItem&a, const DrawItem&b){ return a.material < b.material; });
@@ -705,12 +743,13 @@ void RenderEngine::drawScene(Scene& s, int w, int h){
             gatherItems(*this, s, camPos, camFwd, op, tr);
             for (auto& it : op){
                 Entity& e = s.entities[it.entity];
-                Renderer& r = s.renderers[e.renderer];
-                if (!r.castShadows) continue;
+                if (!it.hasXform && e.renderer < 0) continue;
+                if (!it.hasXform && !s.renderers[e.renderer].castShadows) continue;
                 uploadMesh(*it.mesh);
-                setM(shadowProg, "uModel", e.world);
+                setM(shadowProg, "uModel", it.hasXform ? it.xform : e.world);
                 setM(shadowProg, "uVP", lightVP);
-                bindBones(*this, s, e, r, it.mesh, shadowProg);
+                if (!it.hasXform) bindBones(*this, s, e, s.renderers[e.renderer], it.mesh, shadowProg);
+                else setI(shadowProg, "uSkinned", 0);
                 glBindVertexArray(it.mesh->vao);
                 glDrawElements(GL_TRIANGLES, (int)it.mesh->idx.size(), GL_UNSIGNED_INT, 0);
                 stats.drawCalls++;
@@ -792,14 +831,14 @@ void RenderEngine::drawScene(Scene& s, int w, int h){
 
     auto drawItem = [&](DrawItem& it){
         Entity& e = s.entities[it.entity];
-        Renderer& r = s.renderers[e.renderer];
         uploadMesh(*it.mesh);
         static Material defMat;
         Material& m = (it.material >= 0 && it.material < (int)s.materials.size()) ? s.materials[it.material] : defMat;
         bindMaterial(s, m, litProg, camPos);
         setI(litProg, "uUseVertexColor", (it.mesh->flags & 16) ? 1 : 0);
-        setM(litProg, "uModel", e.world);
-        bindBones(*this, s, e, r, it.mesh, litProg);
+        setM(litProg, "uModel", it.hasXform ? it.xform : e.world);
+        if (!it.hasXform && e.renderer >= 0) bindBones(*this, s, e, s.renderers[e.renderer], it.mesh, litProg);
+        else setI(litProg, "uSkinned", 0);
         glBindVertexArray(it.mesh->vao);
         glDrawElements(GL_TRIANGLES, (int)it.mesh->idx.size(), GL_UNSIGNED_INT, 0);
         stats.drawCalls++;

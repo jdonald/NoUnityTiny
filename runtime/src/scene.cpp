@@ -285,6 +285,33 @@ bool AppData::loadScene(const std::string& name, Scene& s){
             e.camera = (int)s.cameras.size();
             s.cameras.push_back(c);
         }
+        if (je.contains("particles")){
+            auto& jp = je["particles"];
+            ParticleComp pc;
+            pc.duration = jp.value("duration", 5.0f);
+            pc.looping = jp.value("looping", true);
+            pc.prewarm = jp.value("prewarm", false);
+            pc.maxParticles = jp.value("maxParticles", 100);
+            auto pair = [&](const char* k, float* dst, float dflt){
+                if (jp.contains(k) && jp[k].is_array() && jp[k].size() >= 2){
+                    dst[0] = jp[k][0].get<float>(); dst[1] = jp[k][1].get<float>();
+                } else { dst[0] = dst[1] = dflt; }
+            };
+            pair("lifetime", pc.lifetime, 5);
+            pair("speed", pc.speed, 1);
+            pair("size", pc.size, 1);
+            pc.rate = jp.value("rate", 0.0f);
+            pc.coneAngle = jp.value("coneAngle", 25.0f);
+            pc.radius = jp.value("radius", 0.1f);
+            pc.renderMode = jp.value("renderMode", 0);
+            pc.model = jp.value("mesh", json::object()).value("model", -1);
+            if (jp.contains("mesh") && jp["mesh"].contains("meshes"))
+                for (auto& mi : jp["mesh"]["meshes"]) pc.meshes.push_back(mi.get<int>());
+            if (jp.contains("materials"))
+                for (auto& mi : jp["materials"]) pc.materials.push_back(mi.get<int>());
+            e.particles = (int)s.particleSystems.size();
+            s.particleSystems.push_back(pc);
+        }
         if (je.contains("scripts")){
             for (auto& js : je["scripts"]){
                 Script sc;

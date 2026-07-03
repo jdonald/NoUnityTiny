@@ -87,6 +87,7 @@ int main(int argc, char** argv){
         ctx.dt = dt;
         ctx.width = plat.width; ctx.height = plat.height;
         runSystems(ctx);
+        updateParticles(ctx);
         ctx.time += dt;
         ctx.frame++;
         if (!ctx.pendingSceneLoad.empty()){

@@ -47,3 +47,4 @@ void registerTinyPhysics();
 void registerTinyRacing();
 
 void runSystems(GameContext& ctx);
+void updateParticles(GameContext& ctx);

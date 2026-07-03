@@ -844,6 +844,40 @@ class Builder:
                     props[k] = self._resolve_prop(v, resolve_local, ent_index_by_go,
                                                   go_of_transform, docs_by_id)
             e.setdefault('scripts', []).append({'cls': names[cid], 'props': props})
+        elif cid == 198:  # ParticleSystem
+            init = b.get('InitialModule', {}) or {}
+            emis = b.get('EmissionModule', {}) or {}
+            shape = b.get('ShapeModule', {}) or {}
+
+            def mm(v, default=0.0):
+                if not isinstance(v, dict):
+                    return [default, default]
+                sc = v.get('scalar', default)
+                mn = v.get('minScalar', sc)
+                if v.get('minMaxState', 0) in (2, 3):
+                    return [mn, sc]
+                return [sc, sc]
+            pc = {
+                'duration': b.get('lengthInSec', 5),
+                'looping': bool(b.get('looping', 1)),
+                'prewarm': bool(b.get('prewarm', 0)),
+                'maxParticles': init.get('maxNumParticles', 100),
+                'lifetime': mm(init.get('startLifetime'), 5),
+                'speed': mm(init.get('startSpeed'), 1),
+                'size': mm(init.get('startSize'), 1),
+                'rate': mm(emis.get('rateOverTime'), 0)[1],
+                'shapeType': shape.get('type', 4),
+                'coneAngle': shape.get('angle', 25),
+                'radius': (shape.get('radius') or {}).get('value', 0.1) if isinstance(shape.get('radius'), dict) else shape.get('radius', 0.1),
+            }
+            e.setdefault('particles', {}).update(pc)
+        elif cid == 199:  # ParticleSystemRenderer
+            pc = e.setdefault('particles', {})
+            pc['renderMode'] = b.get('m_RenderMode', 0)
+            mr = mesh_ref(b.get('m_Mesh'))
+            if mr:
+                pc['mesh'] = mr
+            pc['materials'] = material_list(b.get('m_Materials'))
         # else: ignored component type
 
         if 'nut_model_anims' in b if cid == 1 else False:

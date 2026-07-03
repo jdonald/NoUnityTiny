@@ -4,6 +4,5 @@
 
 void registerTiny3D(){}          // Rotate lives in common.cpp
 void registerTinyFactory(){}
-void registerTinyAquarium(){}
 void registerTinyPhysics(){}
 void registerTinyRacing(){}
