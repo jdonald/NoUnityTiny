@@ -38,6 +38,8 @@ BUILTIN_MESHES = {10202: 'Cube', 10206: 'Cylinder', 10207: 'Sphere',
                   10208: 'Capsule', 10209: 'Plane', 10210: 'Quad'}
 
 # well-known package MonoBehaviour GUIDs (packages aren't in the project)
+SUBSCENE_GUID = '45a335734b1572644a6a5d09d87adc65'
+
 KNOWN_SCRIPT_GUIDS = {
     'f4688fdb7df04437aeb418b961361dc5': 'TextMeshProUGUI',
     '9541d86e2fd84c1d9990edf0852d74ab': 'TextMeshPro',
@@ -561,9 +563,73 @@ class Builder:
 
     # ---------------- scene building ----------------
 
+    def expand_subscenes(self, docs, depth=0):
+        """Inline DOTS SubScene references: the referenced scene's objects are
+        merged in, parented under the SubScene GameObject."""
+        if depth > 3:
+            return docs
+        out = list(docs)
+        counter = 0
+        for d in docs:
+            if d.class_id != 114:
+                continue
+            _, guid = uyaml.get_ref(d.body.get('m_Script', {}))
+            if guid != SUBSCENE_GUID:
+                continue
+            _, sguid = uyaml.get_ref(d.body.get('_SceneAsset', {}))
+            path = self.db.path(sguid) if sguid else None
+            if not path or not path.endswith('.unity'):
+                continue
+            go_fid, _ = uyaml.get_ref(d.body.get('m_GameObject', {}))
+            host_tr = 0
+            for t in docs:
+                if t.class_id in TRANSFORM_CLASSES:
+                    g, _ = uyaml.get_ref(t.body.get('m_GameObject', {}))
+                    if g == go_fid:
+                        host_tr = t.file_id
+                        break
+            if not d.body.get('AutoLoadScene', 1):
+                # loaded on demand by game code; start hidden
+                for t in docs:
+                    if t.class_id == 1 and t.file_id == go_fid:
+                        t.body['m_IsActive'] = 0
+                        break
+            log('  subscene:', os.path.basename(path))
+            sub = self.expand_subscenes(uyaml.parse_file(path), depth + 1)
+            counter += 1
+            base = (900000 + counter) * 10**12
+            remap = {0: 0}
+            nid = base
+            for sd in sub:
+                nid += 1
+                remap[sd.file_id] = nid
+
+            def rr(v):
+                if isinstance(v, dict):
+                    if 'fileID' in v and len(v) <= 3 and 'guid' not in v and 'nut_fbxmat' not in v:
+                        fid = v.get('fileID')
+                        if isinstance(fid, int) and fid in remap:
+                            return {'fileID': remap[fid]}
+                        return v
+                    return {k: rr(x) for k, x in v.items()}
+                if isinstance(v, list):
+                    return [rr(x) for x in v]
+                return v
+
+            for sd in sub:
+                body = rr(sd.body)
+                nd = uyaml.UDoc(sd.class_id, remap[sd.file_id], sd.stripped, sd.type_name, body)
+                if nd.class_id in TRANSFORM_CLASSES and not nd.stripped:
+                    f, _ = uyaml.get_ref(body.get('m_Father', {}))
+                    if f == 0:
+                        body['m_Father'] = {'fileID': host_tr}
+                out.append(nd)
+        return out
+
     def build_scene(self, scene_path, scene_name):
         log('scene:', scene_name)
         docs = uyaml.parse_file(scene_path)
+        docs = self.expand_subscenes(docs)
         space, alias = self.expand_prefabs(docs)
 
         def resolve_local(fid):

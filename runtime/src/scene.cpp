@@ -340,6 +340,10 @@ bool AppData::loadScene(const std::string& name, Scene& s){
                         auto& r = je["rect"];
                         auto ap = r.value("anchoredPos", json::array({0,0}));
                         tc.screenPos = { ap[0].get<float>(), ap[1].get<float>() };
+                        auto amin = r.value("anchorMin", json::array({0,0}));
+                        auto amax = r.value("anchorMax", json::array({0,0}));
+                        tc.anchorFrac = { (amin[0].get<float>()+amax[0].get<float>())*0.5f,
+                                          (amin[1].get<float>()+amax[1].get<float>())*0.5f };
                     }
                     e.text = (int)s.texts.size();
                     s.texts.push_back(tc);

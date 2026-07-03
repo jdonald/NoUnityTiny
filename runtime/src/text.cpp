@@ -109,8 +109,8 @@ void TextEngine::draw(Scene& s, int w, int h, const mat4* worldVP){
             width += f->glyphs[c-32].adv * scale;
         }
         float x0;
-        vec2 anchor = tc.screenPos;
-        float sx = anchor.x * canvasScale, sy = anchor.y * canvasScale;
+        float sx = tc.anchorFrac.x * w + tc.screenPos.x * canvasScale;
+        float sy = tc.anchorFrac.y * h + tc.screenPos.y * canvasScale;
         if (tc.align == 2) x0 = sx - width/2;
         else if (tc.align == 4) x0 = sx - width;
         else x0 = sx;

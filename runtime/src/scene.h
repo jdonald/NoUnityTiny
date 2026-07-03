@@ -142,7 +142,8 @@ struct TextComp {
     vec4 color{1,1,1,1};
     int align = 1;                       // 0 left 1 center 2 right
     bool screenSpace = false;
-    vec2 screenPos{0,0};                 // NDC-ish anchor for screen space
+    vec2 screenPos{0,0};                 // anchoredPosition (canvas px)
+    vec2 anchorFrac{0,0};                // (anchorMin+anchorMax)/2 as screen fraction
     float screenSize = 32;               // px
 };
 
