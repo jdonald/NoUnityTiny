@@ -3,7 +3,6 @@
 #include "../src/game.h"
 
 void registerTiny3D(){}          // Rotate lives in common.cpp
-void registerTinyTime(){}
 void registerRuntimeGeometry3D(){}
 void registerTinyFactory(){}
 void registerTinyAquarium(){}

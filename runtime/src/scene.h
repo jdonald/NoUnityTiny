@@ -33,6 +33,7 @@ struct AnimChannel {
 struct AnimClip {
     std::string name;
     float duration = 0;
+    bool loop = true;
     std::vector<AnimChannel> channels;
 };
 
@@ -167,6 +168,7 @@ struct AppData {
     std::vector<TextureAsset> textures;
     std::vector<Model> models;
     std::vector<FontAsset> fonts;
+    std::vector<AnimClip> clips;          // baked .anim clips
     std::map<std::string, int> modelByGuid;
 
     bool load(const std::string& dir);

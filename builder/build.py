@@ -25,6 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import uyaml
 import guiddb
 import materials as materials_mod
+import anims as anims_mod
 import textures as textures_mod
 from fileid import imported_file_id
 
@@ -35,6 +36,13 @@ BUILTIN_EXTRA_GUID = '0000000000000000e000000000000000'
 BUILTIN_DEFAULT_GUID = '0000000000000000f000000000000000'
 BUILTIN_MESHES = {10202: 'Cube', 10206: 'Cylinder', 10207: 'Sphere',
                   10208: 'Capsule', 10209: 'Plane', 10210: 'Quad'}
+
+# well-known package MonoBehaviour GUIDs (packages aren't in the project)
+KNOWN_SCRIPT_GUIDS = {
+    'f4688fdb7df04437aeb418b961361dc5': 'TextMeshProUGUI',
+    '9541d86e2fd84c1d9990edf0852d74ab': 'TextMeshPro',
+    '275b171dc5ec4993882348bdf72a6a27': 'TinyAnimationAuthoring',
+}
 
 TRANSFORM_CLASSES = (4, 224)  # Transform, RectTransform
 
@@ -140,6 +148,7 @@ class Builder:
         self.font_index = {}
         self.anims = []
         self.anim_index = {}
+        self.controller_cache = {}
 
     # ---------------- asset conversion ----------------
 
@@ -227,6 +236,43 @@ class Builder:
         self.font_index[guid] = idx
         self.font_index[real] = idx
         return idx
+
+    def anim_for(self, guid):
+        if guid in self.anim_index:
+            return self.anim_index[guid]
+        src = self.db.path(guid)
+        if not src or not src.endswith('.anim'):
+            return -1
+        clip = anims_mod.convert_anim(src)
+        if clip is None:
+            return -1
+        os.makedirs(os.path.join(self.data, 'anims'), exist_ok=True)
+        fn = 'anims/' + guid + '.json'
+        with open(os.path.join(self.data, fn), 'w') as f:
+            json.dump(clip, f)
+        idx = len(self.anims)
+        self.anims.append({'id': guid, 'file': fn, 'name': clip['name']})
+        self.anim_index[guid] = idx
+        return idx
+
+    def anims_for_controller(self, guid):
+        """AnimatorController -> list of anim indices (all clips found)."""
+        if guid in self.controller_cache:
+            return self.controller_cache[guid]
+        out = []
+        path = self.db.path(guid)
+        if path and path.endswith('.controller'):
+            try:
+                with open(path, 'r', errors='replace') as f:
+                    txt = f.read()
+                for m in re.finditer(r'm_Motion: \{fileID: \d+, guid: ([0-9a-f]{32})', txt):
+                    ai = self.anim_for(m.group(1))
+                    if ai >= 0 and ai not in out:
+                        out.append(ai)
+            except OSError:
+                pass
+        self.controller_cache[guid] = out
+        return out
 
     # ---------------- prefab handling ----------------
 
@@ -394,8 +440,13 @@ class Builder:
             inst_fid, _ = uyaml.get_ref(d.body.get('m_PrefabInstance', {}))
             got = alias.get((inst_fid, src_fid))
             if got is None:
-                warn('unresolved stripped doc', d)
-                continue
+                # importer hash scheme mismatch (older Unity): fall back to
+                # the prefab instance root of the matching class
+                key = 'rootTR' if d.class_id in TRANSFORM_CLASSES else 'rootGO'
+                got = alias.get((inst_fid, key))
+                if got is None:
+                    warn('unresolved stripped doc', d)
+                    continue
             alias[d.file_id] = got
         return space, alias
 
@@ -470,6 +521,10 @@ class Builder:
         if root_tr_new is not None:
             root_tr_new.body['m_Father'] = {'fileID': parent_fid, 'nut_outer': True}
             root_tr_new.body['nut_prefab_instance'] = inst_id
+            alias[(inst_id, 'rootTR')] = root_tr_new.file_id
+            go_fid, _ = uyaml.get_ref(root_tr_new.body.get('m_GameObject', {}))
+            if go_fid:
+                alias[(inst_id, 'rootGO')] = go_fid
 
     # ---------------- scene building ----------------
 
@@ -525,6 +580,15 @@ class Builder:
                 e['pos'] = [p.get('x', 0), p.get('y', 0), p.get('z', 0)]
                 e['rot'] = [r.get('x', 0), r.get('y', 0), r.get('z', 0), r.get('w', 1)]
                 e['scale'] = [s.get('x', 1), s.get('y', 1), s.get('z', 1)]
+                if tr.class_id == 224:
+                    def _v2(k, d=(0, 0)):
+                        v = tr.body.get(k, {}) or {}
+                        return [v.get('x', d[0]), v.get('y', d[1])]
+                    e['rect'] = {
+                        'anchorMin': _v2('m_AnchorMin'), 'anchorMax': _v2('m_AnchorMax'),
+                        'anchoredPos': _v2('m_AnchoredPosition'),
+                        'sizeDelta': _v2('m_SizeDelta'), 'pivot': _v2('m_Pivot', (0.5, 0.5)),
+                    }
             else:
                 e['pos'] = [0, 0, 0]; e['rot'] = [0, 0, 0, 1]; e['scale'] = [1, 1, 1]
             idx = len(entities)
@@ -738,6 +802,8 @@ class Builder:
         elif cid == 114:  # MonoBehaviour
             fid, guid = uyaml.get_ref(b.get('m_Script', {}))
             cls = self.db.script_class_name(guid) if guid else None
+            if cls is None and guid in KNOWN_SCRIPT_GUIDS:
+                cls = KNOWN_SCRIPT_GUIDS[guid]
             if cls is None:
                 cls = f'guid:{guid}' if guid else 'unknown'
             props = {}
@@ -751,8 +817,10 @@ class Builder:
                                               go_of_transform, docs_by_id)
             e.setdefault('scripts', []).append({'cls': cls, 'props': props})
         elif cid == 95:  # Animator
+            cguid = uyaml.get_ref(b.get('m_Controller', {}))[1]
+            clips = self.anims_for_controller(cguid) if cguid else []
             e.setdefault('scripts', []).append({'cls': 'Animator', 'props': {
-                'controller': uyaml.get_ref(b.get('m_Controller', {}))[1],
+                'clips': clips, 'enabled': bool(b.get('m_Enabled', 1)),
             }})
         elif cid in (54, 65, 135, 136, 64):  # physics: Rigidbody + colliders
             names = {54: 'Rigidbody', 65: 'BoxCollider', 135: 'SphereCollider',
@@ -796,7 +864,8 @@ class Builder:
                     if ext == '.prefab':
                         return {'asset': 'prefab', 'guid': guid}
                     if ext == '.anim':
-                        return {'asset': 'anim', 'guid': guid}
+                        ai = self.anim_for(guid)
+                        return {'asset': 'anim', 'anim': ai}
                     if ext == '.controller':
                         return {'asset': 'controller', 'guid': guid}
                     return {'asset': 'other', 'guid': guid, 'fileID': fid}
@@ -876,6 +945,7 @@ class Builder:
             'textures': self.textures,
             'models': self.models,
             'fonts': self.fonts,
+            'anims': self.anims,
         }
         with open(os.path.join(self.data, 'app.json'), 'w') as f:
             json.dump(app, f, indent=1)

@@ -36,6 +36,7 @@ struct Registry {
 
 // each game module defines a registration hook called from main
 void registerCommonSystems();
+void registerAnimationSystems();
 void registerTiny3D();
 void registerTinyTime();
 void registerRuntimeGeometry3D();

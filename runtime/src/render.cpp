@@ -111,9 +111,9 @@ vec3 shade(vec3 albedo, vec3 N, vec3 V){
         vec3 toL = uLightPos[i].xyz - vWorld;
         float dist2 = dot(toL,toL);
         vec3 L = toL * inversesqrt(max(dist2,1e-6));
-        float atten = 1.0 / (1.0 + dist2 * 0.09);
-        float rangeAtt = clamp(1.0 - dist2*dist2*uLightColor[i].w*uLightColor[i].w, 0.0, 1.0);
-        atten *= rangeAtt * rangeAtt;
+        float lr2 = dist2 * uLightColor[i].w;            // (d/range)^2
+        float fade = clamp(1.0 - lr2*lr2, 0.0, 1.0);
+        float atten = fade * fade / (1.0 + 0.35 * dist2);
         if (uLightPos[i].w > 1.5){ // spot
             float cd = dot(-L, uLightDir[i].xyz);
             float t = clamp((cd - uLightSpot[i].x) * uLightSpot[i].y, 0.0, 1.0);
@@ -494,6 +494,7 @@ bool RenderEngine::init(AppData& a){
 
     glEnable(GL_DEPTH_TEST);
     glFrontFace(GL_CW);   // Unity winding: clockwise = front face
+    text.init(a);
     return true;
 }
 
@@ -845,6 +846,11 @@ void RenderEngine::drawScene(Scene& s, int w, int h){
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
     glBindVertexArray(0);
+
+    // screen-space text overlay
+    text.draw(s, w, h, &vp);
+    glEnable(GL_CULL_FACE);
+    glFrontFace(GL_CW);
 }
 
 void RenderEngine::shutdown(){}

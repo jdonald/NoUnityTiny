@@ -66,6 +66,7 @@ int main(int argc, char** argv){
     if (!render.init(app)) return 1;
 
     registerCommonSystems();
+    registerAnimationSystems();
     registerTiny3D();
     registerTinyTime();
     registerRuntimeGeometry3D();

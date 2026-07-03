@@ -1,5 +1,6 @@
 #pragma once
 #include "scene.h"
+#include "text.h"
 
 struct DrawStats { int drawCalls = 0; };
 
@@ -20,6 +21,7 @@ public:
     DrawStats stats;
     float aspectOverride = 0;
 
+    TextEngine text;
     SubMesh* builtinMesh(const std::string& name);
     void uploadMesh(SubMesh& m);
     unsigned textureGL(int idx);

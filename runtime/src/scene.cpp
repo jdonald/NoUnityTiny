@@ -175,6 +175,28 @@ bool AppData::load(const std::string& dir){
         readAll(dir + "/" + fa.file, fa.data);
         fonts.push_back(std::move(fa));
     }
+    for (auto& an : j.value("anims", json::array())){
+        AnimClip c;
+        std::ifstream cf(dir + "/" + an.value("file", ""));
+        if (cf){
+            json cj; cf >> cj;
+            c.name = cj.value("name", "");
+            c.duration = cj.value("duration", 1.0f);
+            c.loop = cj.value("loop", true);
+            for (auto& ch : cj.value("channels", json::array())){
+                AnimChannel cc;
+                cc.node = ch.value("path", "");
+                for (auto& k : ch.value("pos", json::array()))
+                    cc.pos.push_back({k[0].get<float>(), {k[1].get<float>(), k[2].get<float>(), k[3].get<float>()}});
+                for (auto& k : ch.value("rot", json::array()))
+                    cc.rot.push_back({k[0].get<float>(), {k[1].get<float>(), k[2].get<float>(), k[3].get<float>(), k[4].get<float>()}});
+                for (auto& k : ch.value("scl", json::array()))
+                    cc.scl.push_back({k[0].get<float>(), {k[1].get<float>(), k[2].get<float>(), k[3].get<float>()}});
+                c.channels.push_back(std::move(cc));
+            }
+        }
+        clips.push_back(std::move(c));
+    }
     return true;
 }
 
@@ -268,6 +290,33 @@ bool AppData::loadScene(const std::string& name, Scene& s){
                 Script sc;
                 sc.cls = js.value("cls", "");
                 sc.props = js.value("props", json::object());
+                if (sc.cls == "TextMeshProUGUI" || sc.cls == "TextMeshPro"){
+                    TextComp tc;
+                    auto& pr = sc.props;
+                    if (pr.contains("m_text")){
+                        auto& t = pr["m_text"];
+                        tc.content = t.is_string() ? t.get<std::string>() : t.dump();
+                    }
+                    tc.screenSize = pr.value("m_fontSize", 36.0f);
+                    if (pr.contains("m_fontColor")){
+                        auto& c = pr["m_fontColor"];
+                        tc.color = {c.value("r",1.f), c.value("g",1.f), c.value("b",1.f), c.value("a",1.f)};
+                    }
+                    tc.align = pr.value("m_HorizontalAlignment", 2);
+                    if (tc.align == 1) tc.align = 0;        // TMP: 1 left
+                    else if (tc.align == 2) tc.align = 2;   // center
+                    else if (tc.align == 4) tc.align = 4;   // right
+                    if (pr.contains("m_fontAsset") && pr["m_fontAsset"].is_object())
+                        tc.font = pr["m_fontAsset"].value("font", 0);
+                    tc.screenSpace = (sc.cls == "TextMeshProUGUI");
+                    if (je.contains("rect")){
+                        auto& r = je["rect"];
+                        auto ap = r.value("anchoredPos", json::array({0,0}));
+                        tc.screenPos = { ap[0].get<float>(), ap[1].get<float>() };
+                    }
+                    e.text = (int)s.texts.size();
+                    s.texts.push_back(tc);
+                }
                 e.scripts.push_back((int)s.scripts.size());
                 s.scripts.push_back(sc);
             }
