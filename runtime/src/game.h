@@ -18,6 +18,7 @@ struct GameContext {
     float dt = 0;
     double time = 0;
     int frame = 0;
+    int width = 0, height = 0;
     std::string pendingSceneLoad;  // set to switch scenes
 };
 

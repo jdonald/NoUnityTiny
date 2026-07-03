@@ -5,6 +5,7 @@
 #include <vector>
 #include <map>
 #include <memory>
+#include <algorithm>
 
 using json = nlohmann::json;
 
@@ -20,7 +21,16 @@ struct SubMesh {
     std::vector<Bone> bones;
     // GL
     unsigned vao = 0, vbo = 0, ebo = 0;
+    bool dirty = false;
     vec3 aabbMin, aabbMax;
+    void computeAABB(){
+        aabbMin = { 1e30f, 1e30f, 1e30f}; aabbMax = {-1e30f,-1e30f,-1e30f};
+        for (size_t v = 0; v*3+2 < pos.size(); v++){
+            float x=pos[v*3], y=pos[v*3+1], z=pos[v*3+2];
+            aabbMin.x=std::min(aabbMin.x,x); aabbMin.y=std::min(aabbMin.y,y); aabbMin.z=std::min(aabbMin.z,z);
+            aabbMax.x=std::max(aabbMax.x,x); aabbMax.y=std::max(aabbMax.y,y); aabbMax.z=std::max(aabbMax.z,z);
+        }
+    }
 };
 
 struct AnimKeyV { float t; vec3 v; };

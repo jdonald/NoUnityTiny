@@ -85,6 +85,7 @@ int main(int argc, char** argv){
 
     auto stepAndDraw = [&](float dt, bool draw){
         ctx.dt = dt;
+        ctx.width = plat.width; ctx.height = plat.height;
         runSystems(ctx);
         ctx.time += dt;
         ctx.frame++;

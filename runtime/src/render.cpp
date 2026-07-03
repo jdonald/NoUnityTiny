@@ -114,7 +114,10 @@ vec3 shade(vec3 albedo, vec3 N, vec3 V){
         float lr2 = dist2 * uLightColor[i].w;            // (d/range)^2
         float fade = clamp(1.0 - lr2*lr2, 0.0, 1.0);
         float atten = fade * fade / (1.0 + 0.35 * dist2);
-        if (uLightPos[i].w > 1.5){ // spot
+        if (uLightPos[i].w < 0.5){ // extra directional
+            L = -uLightDir[i].xyz;
+            atten = 1.0;
+        } else if (uLightPos[i].w > 1.5){ // spot
             float cd = dot(-L, uLightDir[i].xyz);
             float t = clamp((cd - uLightSpot[i].x) * uLightSpot[i].y, 0.0, 1.0);
             atten *= t * t;
@@ -261,8 +264,13 @@ static vec3 lin(const vec4& c){ if (gammaPipe()) return {c.x,c.y,c.z}; return {p
 static vec3 lin3(const vec3& c){ if (gammaPipe()) return {c.x,c.y,c.z}; return {powf(c.x,2.2f), powf(c.y,2.2f), powf(c.z,2.2f)}; }
 
 void RenderEngine::uploadMesh(SubMesh& m){
-    if (m.vao) return;
-    glGenVertexArrays(1, &m.vao);
+    if (m.vao && !m.dirty) return;
+    if (!m.vao){
+        glGenVertexArrays(1, &m.vao);
+        glGenBuffers(1, &m.vbo);
+        glGenBuffers(1, &m.ebo);
+    }
+    m.dirty = false;
     glBindVertexArray(m.vao);
     size_t nv = m.pos.size()/3;
     // interleave into one VBO: pos3 nrm3 tan4 uv2 col4 bw4 bi4  (24 floats)
@@ -281,9 +289,8 @@ void RenderEngine::uploadMesh(SubMesh& m){
             d[20]=m.boneIdx[i*4]; d[21]=m.boneIdx[i*4+1]; d[22]=m.boneIdx[i*4+2]; d[23]=m.boneIdx[i*4+3];
         } else d[16]=1;
     }
-    glGenBuffers(1, &m.vbo);
     glBindBuffer(GL_ARRAY_BUFFER, m.vbo);
-    glBufferData(GL_ARRAY_BUFFER, v.size()*4, v.data(), GL_STATIC_DRAW);
+    glBufferData(GL_ARRAY_BUFFER, v.size()*4, v.data(), GL_DYNAMIC_DRAW);
     const int stride = 24*4;
     glEnableVertexAttribArray(0); glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,stride,(void*)0);
     glEnableVertexAttribArray(1); glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,stride,(void*)(3*4));
@@ -292,9 +299,8 @@ void RenderEngine::uploadMesh(SubMesh& m){
     glEnableVertexAttribArray(4); glVertexAttribPointer(4,4,GL_FLOAT,GL_FALSE,stride,(void*)(12*4));
     glEnableVertexAttribArray(5); glVertexAttribPointer(5,4,GL_FLOAT,GL_FALSE,stride,(void*)(16*4));
     glEnableVertexAttribArray(6); glVertexAttribPointer(6,4,GL_FLOAT,GL_FALSE,stride,(void*)(20*4));
-    glGenBuffers(1, &m.ebo);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m.ebo);
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER, m.idx.size()*4, m.idx.data(), GL_STATIC_DRAW);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, m.idx.size()*4, m.idx.data(), GL_DYNAMIC_DRAW);
     glBindVertexArray(0);
 }
 
@@ -757,11 +763,11 @@ void RenderEngine::drawScene(Scene& s, int w, int h){
         if (nl >= 8 || getenv("NUT_NOEXTRA")) break;
         Entity& e = s.entities[ei];
         Light& l = s.lights[e.light];
-        if (l.type == 1) continue; // extra directionals unsupported
         vec3 p{e.world.m[12], e.world.m[13], e.world.m[14]};
         vec3 d = normalize(mvector(e.world, {0,0,1}));
         vec3 c = lin3(l.color) * l.intensity;
-        lpos[nl*4]=p.x; lpos[nl*4+1]=p.y; lpos[nl*4+2]=p.z; lpos[nl*4+3]= l.type==0?2.f:1.f;
+        float wcode = l.type==0 ? 2.f : (l.type==1 ? 0.f : 1.f);
+        lpos[nl*4]=p.x; lpos[nl*4+1]=p.y; lpos[nl*4+2]=p.z; lpos[nl*4+3]= wcode;
         lcol[nl*4]=c.x; lcol[nl*4+1]=c.y; lcol[nl*4+2]=c.z; lcol[nl*4+3]= 1.f/std::max(l.range*l.range,1e-4f);
         ldir[nl*4]=d.x; ldir[nl*4+1]=d.y; ldir[nl*4+2]=d.z; ldir[nl*4+3]=0;
         float co = std::cos(l.spotAngle*3.14159265f/360.f);
