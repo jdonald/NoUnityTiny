@@ -832,6 +832,10 @@ void RenderEngine::drawScene(Scene& s, int w, int h){
     auto drawItem = [&](DrawItem& it){
         Entity& e = s.entities[it.entity];
         uploadMesh(*it.mesh);
+        // negative-determinant transforms (mirrored instances) flip winding
+        const mat4& M = it.hasXform ? it.xform : e.world;
+        vec3 c0{M.m[0],M.m[1],M.m[2]}, c1{M.m[4],M.m[5],M.m[6]}, c2{M.m[8],M.m[9],M.m[10]};
+        glFrontFace(dot(c0, cross(c1,c2)) < 0 ? GL_CCW : GL_CW);
         static Material defMat;
         Material& m = (it.material >= 0 && it.material < (int)s.materials.size()) ? s.materials[it.material] : defMat;
         bindMaterial(s, m, litProg, camPos);
@@ -891,6 +895,7 @@ void RenderEngine::drawScene(Scene& s, int w, int h){
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);
     glBindVertexArray(0);
+    glFrontFace(GL_CW);
 
     // screen-space text overlay
     text.draw(s, w, h, &vp);
